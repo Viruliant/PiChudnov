@@ -9,37 +9,36 @@
 # `pre{$var}`, `{$var}Phase`, and `post{$var}` for each phase
 #################################################################
 
-{ lib, stdenv, fetchFromGitHub, rustPlatform, pkg-config, bmake, patchelf, installShellFiles }:
-# stdenv.mkDerivation rec {
-# pkgs.
+{ lib, rustPlatform, rust-cbindgen }:
+
 rustPlatform.buildRustPackage rec {
-  pname = "PIbench";
-  version = "X";
-  # Points to the source code folder
+  pname = "PiChudnov";
+  version = "0.1.0";
   src = ./.;
-#   src = fetchFromGitHub {
-#     owner = "GlassGhost";
-#     repo = pname;
-#     rev = version;
-#     sha256 = "somehash";
-#   };
 
-  # buildRustPackage requires one of:
-  # cargoHash/cargoSha256/cargoDeps/cargoVendorDir/cargoLock
-  cargoHash = "sha256-QPlBDn4O6hSDehj72e2CD4LhGJBP/9ezQlvn0JMv7rc=";
+  # Reads hashes straight from Cargo.lock, so there is no cargoHash to keep
+  # in sync.
+  cargoLock.lockFile = ./Cargo.lock;
 
-  preConfigure = ''
-    # cargo update
+  nativeBuildInputs = [ rust-cbindgen ];
+
+  # A single source file keeps cbindgen from running `cargo metadata`.
+  postBuild = ''
+    cbindgen --config cbindgen.toml --output PiChudnov.h src/lib.rs
+  '';
+
+  # cargoInstallHook already copies libpichudnov.{so,a} into $out/lib.
+  postInstall = ''
+    install -Dm644 PiChudnov.h $out/include/PiChudnov.h
   '';
 
   outputs = [ "out" ];
 
   meta = {
-    description = "Benchmarks different PI digit generators";
-    homepage = "https://github.com/trociny/bmkdep";
+    description = "Chudnovsky pi digits in any base 2..36 as a C library";
+    homepage = "https://github.com/Viruliant/PIbench";
     license = lib.licenses.bsd2;
     platforms = lib.platforms.unix;
     maintainers = [ lib.maintainers.GlassGhost ];
-    mainProgram = "PIbench";
   };
 }
