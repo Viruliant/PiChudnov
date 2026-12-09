@@ -5,10 +5,22 @@ edition = "2021"
 
 [lib]
 name = "pichudnov"
-crate-type = ["staticlib", "cdylib"]
+# "cdylib" -> libpichudnov.so (what PIthon links against),
+# "staticlib" -> libpichudnov.a,
+# "lib" -> needed by the generate-headers bin and `cargo test`.
+crate-type = ["staticlib", "cdylib", "lib"]
 
 [dependencies]
 dashu = "0.6.2"
+safer-ffi = "0.1.13"
+
+[features]
+# Opt-in header generation (c.f. src/bin/generate-headers.rs).
+headers = ["safer-ffi/headers"]
+
+[[bin]]
+name = "generate-headers"
+required-features = ["headers"]
 
 [profile.release]
 panic = "abort"

@@ -1,2 +1,4 @@
 /vendor/
+/target/
 result
+/PiChudnov.h

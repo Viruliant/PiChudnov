@@ -30,14 +30,29 @@
 
 use dashu::base::SquareRoot;
 use dashu::{float::FBig, integer::IBig};
-use std::ffi::{c_int, c_uint};
+use ::safer_ffi::prelude::*;
 
-pub const PICHUDNOV_OK: c_int = 0;
-pub const PICHUDNOV_ERR_NULL: c_int = -1;
-pub const PICHUDNOV_ERR_BASE: c_int = -2;
-pub const PICHUDNOV_ERR_BUFFER: c_int = -3;
-pub const PICHUDNOV_ERR_DIGITS: c_int = -4;
-pub const PICHUDNOV_ERR_INTERNAL: c_int = -5;
+/// Status / error codes returned by the `pichudnov_*` functions.
+///
+/// `#[derive_ReprC]` exports this to C as `Pichudnov_t` (an `int32_t`)
+/// together with the `PICHUDNOV_OK`, `PICHUDNOV_ERR_*` enumerators.
+#[derive_ReprC]
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pichudnov {
+    /// Success.
+    Ok = 0,
+    /// `out` is NULL.
+    ErrNull = -1,
+    /// `base` is outside 2..=36.
+    ErrBase = -2,
+    /// `out_words` is too small.
+    ErrBuffer = -3,
+    /// `digits` is 0.
+    ErrDigits = -4,
+    /// Internal error (should not happen).
+    ErrInternal = -5,
+}
 
 const MIN_BASE: u32 = 2;
 const MAX_BASE: u32 = 36;
@@ -159,13 +174,13 @@ fn pi_chudnovsky_factorial(base: u32, frac_digits: usize) -> IBig {
 }
 
 /// Write the base-`base` digits of `n` into `out`, MSB-first per word.
-fn pack(n: &IBig, base: u32, digits: usize, out: &mut [u64]) -> Result<(), c_int> {
+fn pack(n: &IBig, base: u32, digits: usize, out: &mut [u64]) -> Result<(), Pichudnov> {
     // `base` was validated as 2..=36 by the caller, so it fits in a u8.
     let s = n.in_radix(base as u8).to_string();
     // The integer part of pi is 2 digits in bases 2 and 3 ("11", "10"), so
     // `n` can hold one digit more than requested; truncating keeps the floor.
     if s.len() < digits {
-        return Err(PICHUDNOV_ERR_INTERNAL);
+        return Err(Pichudnov::ErrInternal);
     }
     let s = &s[..digits];
 
@@ -174,7 +189,7 @@ fn pack(n: &IBig, base: u32, digits: usize, out: &mut [u64]) -> Result<(), c_int
 
     out.fill(0);
     for (i, ch) in s.chars().enumerate() {
-        let value = ch.to_digit(base).ok_or(PICHUDNOV_ERR_INTERNAL)? as u64;
+        let value = ch.to_digit(base).ok_or(Pichudnov::ErrInternal)? as u64;
         let shift = 64 - bits * (i % digits_per_word + 1) as u32;
         out[i / digits_per_word] |= value << shift;
     }
@@ -183,36 +198,36 @@ fn pack(n: &IBig, base: u32, digits: usize, out: &mut [u64]) -> Result<(), c_int
 
 fn run(
     algo: fn(u32, usize) -> IBig,
-    base: c_uint,
+    base: u32,
     digits: usize,
     out: *mut u64,
     out_words: usize,
-) -> c_int {
+) -> Pichudnov {
     if out.is_null() {
-        return PICHUDNOV_ERR_NULL;
+        return Pichudnov::ErrNull;
     }
     if !base_ok(base) {
-        return PICHUDNOV_ERR_BASE;
+        return Pichudnov::ErrBase;
     }
     if digits == 0 {
-        return PICHUDNOV_ERR_DIGITS;
+        return Pichudnov::ErrDigits;
     }
     if out_words < words_needed(base, digits) {
-        return PICHUDNOV_ERR_BUFFER;
+        return Pichudnov::ErrBuffer;
     }
 
     let out = unsafe { std::slice::from_raw_parts_mut(out, out_words) };
     let n = algo(base, digits - 1);
     match pack(&n, base, digits, out) {
-        Ok(()) => PICHUDNOV_OK,
+        Ok(()) => Pichudnov::Ok,
         Err(code) => code,
     }
 }
 
 /// Bits used per digit for `base`: ceil(log2(base)). Returns 0 if `base`
 /// is outside 2..=36.
-#[no_mangle]
-pub extern "C" fn pichudnov_bits_per_digit(base: c_uint) -> c_uint {
+#[ffi_export]
+pub fn pichudnov_bits_per_digit(base: u32) -> u32 {
     if !base_ok(base) {
         return 0;
     }
@@ -221,8 +236,8 @@ pub extern "C" fn pichudnov_bits_per_digit(base: c_uint) -> c_uint {
 
 /// Number of `uint64_t` words needed to hold `digits` digits of `base`.
 /// Returns 0 if `base` is outside 2..=36.
-#[no_mangle]
-pub extern "C" fn pichudnov_words_needed(base: c_uint, digits: usize) -> usize {
+#[ffi_export]
+pub fn pichudnov_words_needed(base: u32, digits: usize) -> usize {
     if !base_ok(base) {
         return 0;
     }
@@ -232,37 +247,44 @@ pub extern "C" fn pichudnov_words_needed(base: c_uint, digits: usize) -> usize {
 /// Write the first `digits` digits of pi (including the integer part) in
 /// `base` into `out`, using binary-splitting Chudnovsky (fast).
 /// `out_words` must be at least `pichudnov_words_needed(base, digits)`.
-/// Returns PICHUDNOV_OK or a negative PICHUDNOV_ERR_* code.
-#[no_mangle]
-pub extern "C" fn pichudnov_bs(
-    base: c_uint,
+/// Returns `Pichudnov::Ok` or a `Pichudnov::Err*` code.
+#[ffi_export]
+pub fn pichudnov_bs(
+    base: u32,
     digits: usize,
     out: *mut u64,
     out_words: usize,
-) -> c_int {
+) -> Pichudnov {
     run(pi_chudnovsky, base, digits, out, out_words)
 }
 
 /// Same as `pichudnov_bs`, using factorial Chudnovsky (slow, reference).
-#[no_mangle]
-pub extern "C" fn pichudnov_factorial(
-    base: c_uint,
+#[ffi_export]
+pub fn pichudnov_factorial(
+    base: u32,
     digits: usize,
     out: *mut u64,
     out_words: usize,
-) -> c_int {
+) -> Pichudnov {
     run(pi_chudnovsky_factorial, base, digits, out, out_words)
+}
+
+/// Generate the C header (`PiChudnov.h`) next to this crate's `Cargo.toml`.
+/// Only built with `--features headers` (c.f. `src/bin/generate-headers.rs`).
+#[cfg(feature = "headers")]
+pub fn generate_headers() -> ::std::io::Result<()> {
+    ::safer_ffi::headers::builder().to_file("PiChudnov.h")?.generate()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    type Ffi = extern "C" fn(c_uint, usize, *mut u64, usize) -> c_int;
+    type Ffi = extern "C" fn(u32, usize, *mut u64, usize) -> Pichudnov;
 
     fn digits_of(f: Ffi, base: u32, digits: usize) -> Vec<u64> {
         let mut out = vec![0u64; words_needed(base, digits)];
-        assert_eq!(f(base, digits, out.as_mut_ptr(), out.len()), PICHUDNOV_OK);
+        assert_eq!(f(base, digits, out.as_mut_ptr(), out.len()), Pichudnov::Ok);
         out
     }
 
@@ -307,11 +329,11 @@ mod tests {
     fn error_codes() {
         let mut out = [0u64; 1];
         let p = out.as_mut_ptr();
-        assert_eq!(pichudnov_bs(10, 16, std::ptr::null_mut(), 1), PICHUDNOV_ERR_NULL);
-        assert_eq!(pichudnov_bs(1, 16, p, 1), PICHUDNOV_ERR_BASE);
-        assert_eq!(pichudnov_bs(37, 16, p, 1), PICHUDNOV_ERR_BASE);
-        assert_eq!(pichudnov_bs(10, 17, p, 1), PICHUDNOV_ERR_BUFFER);
-        assert_eq!(pichudnov_bs(10, 0, p, 1), PICHUDNOV_ERR_DIGITS);
+        assert_eq!(pichudnov_bs(10, 16, std::ptr::null_mut(), 1), Pichudnov::ErrNull);
+        assert_eq!(pichudnov_bs(1, 16, p, 1), Pichudnov::ErrBase);
+        assert_eq!(pichudnov_bs(37, 16, p, 1), Pichudnov::ErrBase);
+        assert_eq!(pichudnov_bs(10, 17, p, 1), Pichudnov::ErrBuffer);
+        assert_eq!(pichudnov_bs(10, 0, p, 1), Pichudnov::ErrDigits);
         assert_eq!(pichudnov_bits_per_digit(10), 4);
         assert_eq!(pichudnov_bits_per_digit(37), 0);
         assert_eq!(pichudnov_words_needed(1, 16), 0);

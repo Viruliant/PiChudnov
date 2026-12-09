@@ -9,7 +9,7 @@
 # `pre{$var}`, `{$var}Phase`, and `post{$var}` for each phase
 #################################################################
 
-{ lib, rustPlatform, rust-cbindgen }:
+{ lib, rustPlatform }:
 
 rustPlatform.buildRustPackage rec {
   pname = "PiChudnov";
@@ -20,11 +20,10 @@ rustPlatform.buildRustPackage rec {
   # in sync.
   cargoLock.lockFile = ./Cargo.lock;
 
-  nativeBuildInputs = [ rust-cbindgen ];
-
-  # A single source file keeps cbindgen from running `cargo metadata`.
+  # Generate the C header with safer-ffi (all crates are pre-fetched from
+  # Cargo.lock, so this works without network access).
   postBuild = ''
-    cbindgen --config cbindgen.toml --output PiChudnov.h src/lib.rs
+    cargo run --release --features headers --bin generate-headers
   '';
 
   # cargoInstallHook already copies libpichudnov.{so,a} into $out/lib.
